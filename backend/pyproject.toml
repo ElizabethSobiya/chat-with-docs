@@ -54,11 +54,18 @@ files = ["app"]
 plugins = []
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*", "fitz.*", "cohere.*", "testcontainers.*"]
+module = ["pgvector.*", "fitz.*", "pymupdf.*", "cohere.*", "testcontainers.*"]
 ignore_missing_imports = true
+
+# PyMuPDF's bundled stubs leave most methods untyped. Confine the relaxation
+# to the one module that touches it.
+[[tool.mypy.overrides]]
+module = ["app.ingestion.parse"]
+disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "-q"
 markers = ["integration: requires a real Postgres via testcontainers"]
