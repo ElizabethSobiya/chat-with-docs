@@ -1,3 +1,5 @@
+from itertools import pairwise
+
 from app.ingestion.chunk import chunk_document, count_tokens
 from app.providers.protocols import ParsedDocument, ParsedPage
 
@@ -78,7 +80,7 @@ def test_consecutive_chunks_share_a_paragraph_when_overlap_is_on():
     chunks = chunk_document(parsed, target_tokens=60, max_tokens=120, overlap_ratio=0.3)
 
     assert len(chunks) > 1
-    for current, following in zip(chunks, chunks[1:], strict=False):
+    for current, following in pairwise(chunks):
         shared = [
             i
             for i in range(12)
