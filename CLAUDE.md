@@ -101,3 +101,101 @@ the test tells you.
 one shadow. `rounded-2xl` and `shadow-lg` do not exist as classes, and an ESLint
 `no-restricted-syntax` rule rejects raw hex/`rgb()` literals in components. The "never
 use" list is enforced by the toolchain rather than by memory.
+
+---
+
+# Backend
+
+RAG over uploaded PDFs. Two processes from one codebase: `api` (FastAPI, stateless) and
+`worker` (ingestion). One Postgres 16 + pgvector holds documents, chunks, vectors, the
+keyword index, the job queue and traces. No Redis, no separate vector DB.
+
+## Stack
+
+Python 3.12, uv, FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2.0 + psycopg 3,
+Alembic, pgvector, PyMuPDF, tiktoken, openai SDK, httpx, structlog (JSON logs carrying
+`request_id`). Optional: cohere, imported only when `RERANKER=cohere`.
+
+Dev: pytest, pytest-asyncio, testcontainers[postgres], reportlab, ruff, mypy (strict on
+`app/`).
+
+**No orchestration frameworks — no LangChain, no LlamaIndex.** Plain Python, roughly six
+pipeline steps. **Ask before adding any dependency not listed here.**
+
+## Layout
+
+```
+backend/
+  app/
+    api/          routes: documents.py, chat.py, health.py; sse.py helper
+    core/         config.py, logging.py, errors.py, db.py
+    ingestion/    parse.py, chunk.py, pipeline.py
+    retrieval/    search.py (hybrid + RRF SQL), guard.py, context.py,
+                  citations.py, prompts.py, service.py
+    providers/    protocols.py, openai_*.py, cohere_reranker.py,
+                  local_storage.py, fakes.py
+    db/           models.py, migrations/
+  worker.py
+  tests/          unit/  integration/  fixtures/make_pdfs.py
+  Dockerfile  pyproject.toml
+evals/            questions.json  run_evals.py  results/
+```
+
+## Providers
+
+Every external dependency sits behind a small `typing.Protocol` in `app/providers/`:
+`Embedder`, `ChatModel`, `Reranker`, `Storage`, `Parser`. Real and fake implementations
+live side by side, selected through config and injected with FastAPI `Depends`. Tests use
+the fakes; no test touches the network.
+
+`FakeEmbedder` is deterministic — bag-of-words hashed into 1536 dims — so keyword overlap
+produces real similarity.
+
+## Conventions
+
+- Files under ~200 lines, functions under ~40. Split by responsibility.
+- Simple and explicit over clever. A solid basic solution beats an over-engineered one.
+- No speculative abstractions, no unused code, no comments that restate the code.
+- Acknowledge edge cases in the README rather than handling every one.
+- Errors always serialise as `{"error": {"code": "...", "message": "..."}}`.
+- The system prompt is a versioned constant in `app/retrieval/prompts.py`.
+- Conventional Commits, one commit per logical change. Do not push.
+
+## Token rules at runtime
+
+- Skip the LLM entirely on `not_found`; skip query rewriting when there is no history.
+- Fixed `CONTEXT_TOKEN_BUDGET` (default 3,000), top 6 chunks, `max_tokens` 500.
+- History limited to the last 3 turns, each truncated to 300 tokens.
+- Content-hash dedupe so the same PDF is never embedded twice; batch every embedding call.
+- Model names come from env: `CHAT_MODEL`, `SMALL_MODEL`, `EMBEDDING_MODEL`
+  (default `text-embedding-3-small`). Default chat model is small and fast.
+- `CONTEXTUAL_CHUNKS=false` by default; it costs one model call per chunk.
+- Log tokens and estimated cost per query and per ingested document.
+
+## Token rules while building
+
+- Read only the files a task needs. Do not re-read a file just written; do not scan the repo.
+- Phase summaries are at most 10 lines: what changed, test status, open questions.
+- `pytest -q`; show only failures. Fix without narrating each attempt.
+- Ask rather than explore when something is unclear.
+
+## Testing
+
+Reviewers value the right tests over many tests. **Test decisions, not phrasing** — never
+assert exact LLM wording.
+
+Unit (no network): chunker preserves pages, headings and text, and respects size limits;
+RRF ranks a chunk found by both searches first and merges duplicates; the guard returns
+`not_found` below threshold; the citation validator strips out-of-range `[n]` and sets
+`low_confidence`; the context builder respects the budget and drops lowest-ranked first.
+
+Integration (real Postgres via testcontainers, fakes for models): an unanswerable question
+returns `not_found` with `FakeChatModel.calls == 0`; SSE events arrive in order
+`token… citations done`; re-running an ingestion job does not duplicate chunks; a duplicate
+upload returns the existing document; selecting document A never returns chunks from B.
+
+Evals (`evals/run_evals.py`) use real models, are run manually, and are **not** in CI.
+
+## Gate
+
+`ruff check`, `mypy app` and `pytest -q` must all pass before a phase is considered done.
