@@ -1,0 +1,131 @@
+/*
+ * Design tokens. Light first, dark after.
+ *
+ * Every colour the app uses lives here as a CSS variable and is mapped in
+ * tailwind.config.ts. Because the variables swap under [data-theme="dark"],
+ * components never need a `dark:` variant to get their colours right.
+ *
+ * Contrast is enforced by src/test/tokens.contrast.test.ts — if you change a
+ * value here and it drops below WCAG AA, that test fails.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --paper: #faf9f7; /* warm off-white, the app background */
+  --panel: #ffffff; /* raised reading surfaces */
+  --panel-subtle: #f5f3f0; /* row hover, inset wells */
+
+  /* Lines. We draw with borders, not shadows. */
+  --border: #e7e5e0; /* panel edges, separators, resting controls */
+  --border-strong: #c9c5bc; /* hover, dashed drop zone */
+  --border-field: #948f86; /* 3:1 — controls identified by their outline */
+
+  /* Text */
+  --ink: #1c1b19; /* primary */
+  --secondary: #6b6862; /* supporting prose */
+  --muted: #767269; /* metadata that still has to be read (AA) */
+  --faint: #9a968f; /* decoration only: dot rings, dividers, disabled glyphs */
+
+  /* The one accent. Focus, selection, citations, primary button. */
+  --accent: #2f4b7c;
+  --accent-hover: #253d66;
+  --accent-tint: #edf1f7; /* passage highlight, chip background */
+  --accent-tint-strong: #dce4f0; /* selected row, chip hover */
+  --accent-on: #ffffff; /* label on an accent fill */
+
+  /* Status. Small badges and dots only, never large areas. */
+  --green: #3f6b4c;
+  --green-tint: #e7efe9;
+  --amber: #8a5d1f;
+  --amber-tint: #f5eee1;
+  --red: #92362e;
+  --red-tint: #f6e8e6;
+
+  /* Scrim behind the mobile bottom sheet. */
+  --overlay: rgb(28 27 25 / 0.2);
+
+  /* One soft shadow in the whole system, for popovers. */
+  --shadow-popover: 0 1px 2px rgb(28 27 25 / 0.04), 0 8px 24px rgb(28 27 25 / 0.08);
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration-base: 150ms;
+  --duration-slow: 180ms;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1); /* ease-out */
+
+  /* Layout */
+  --col-documents: 280px;
+  --col-source: 360px;
+  --reading-width: 720px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --paper: #141311;
+  --panel: #1c1a17;
+  --panel-subtle: #232019;
+
+  --border: #302d28;
+  --border-strong: #4a4740;
+  --border-field: #6e6a63;
+
+  --ink: #f1efea;
+  --secondary: #aba69d;
+  --muted: #948f86;
+  --faint: #6e6a63;
+
+  --accent: #9cbcec;
+  --accent-hover: #b4ccf2;
+  --accent-tint: #1e2636;
+  --accent-tint-strong: #273247;
+  --accent-on: #141311;
+
+  --green: #7fb08d;
+  --green-tint: #1a241d;
+  --amber: #d2a55e;
+  --amber-tint: #272015;
+  --red: #e08a80;
+  --red-tint: #2a1c1a;
+
+  --overlay: rgb(0 0 0 / 0.5);
+  --shadow-popover: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.45);
+}
+
+/* System preference, unless an explicit choice overrides it. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --paper: #141311;
+    --panel: #1c1a17;
+    --panel-subtle: #232019;
+
+    --border: #302d28;
+    --border-strong: #4a4740;
+    --border-field: #6e6a63;
+
+    --ink: #f1efea;
+    --secondary: #aba69d;
+    --muted: #948f86;
+    --faint: #6e6a63;
+
+    --accent: #9cbcec;
+    --accent-hover: #b4ccf2;
+    --accent-tint: #1e2636;
+    --accent-tint-strong: #273247;
+    --accent-on: #141311;
+
+    --green: #7fb08d;
+    --green-tint: #1a241d;
+    --amber: #d2a55e;
+    --amber-tint: #272015;
+    --red: #e08a80;
+    --red-tint: #2a1c1a;
+
+    --overlay: rgb(0 0 0 / 0.5);
+    --shadow-popover: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.45);
+  }
+}
