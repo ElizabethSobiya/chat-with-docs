@@ -1,0 +1,40 @@
+name: backend
+
+on:
+  push:
+    paths: ["backend/**", ".github/workflows/backend.yml"]
+  pull_request:
+    paths: ["backend/**", ".github/workflows/backend.yml"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: |
+          uv venv --python 3.12
+          uv pip install -r pyproject.toml
+          uv pip install pytest pytest-asyncio 'testcontainers[postgres]' reportlab ruff mypy
+
+      - name: Lint
+        run: .venv/bin/ruff check .
+
+      - name: Format
+        run: .venv/bin/ruff format --check .
+
+      - name: Types
+        run: .venv/bin/mypy app
+
+      # Integration tests start their own Postgres through testcontainers,
+      # which needs the Docker socket available on the runner.
+      - name: Test
+        run: .venv/bin/pytest -q
