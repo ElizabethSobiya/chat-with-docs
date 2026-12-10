@@ -21,3 +21,4 @@ storage/
 !.env.example
 
 .DS_Store
+backend/tests/fixtures/generated/
