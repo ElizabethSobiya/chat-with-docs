@@ -94,11 +94,18 @@ export const useConversationStore = create<ConversationState>((set, get) => ({
         }
       }
 
-      // Stream ended without a terminator.
+      // The server always terminates with `done` or `error`. Reaching here means
+      // the connection dropped mid-answer. Partial text is not a complete answer
+      // and an empty response is not a refusal, so both are failures the user can
+      // retry — anything else would present a network fault as a real result.
       set((state) => ({
         turns: state.turns.map((turn) =>
           turn.id === id && turn.state === 'streaming'
-            ? { ...turn, state: turn.answer ? 'complete' : 'no_answer' }
+            ? {
+                ...turn,
+                state: 'error',
+                errorMessage: 'The connection dropped before the answer finished.',
+              }
             : turn,
         ),
       }));
