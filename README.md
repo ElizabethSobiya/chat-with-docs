@@ -3,11 +3,33 @@
 Ask questions about your own PDFs and get an answer drawn only from them, with every
 claim carrying a numbered citation you can open and read in full.
 
+> **Before submitting — sections c to h are still placeholders.** They currently hold
+> bullet-point facts and numbers, not my reasoning. Each is marked
+> `<!-- TODO: write in my own words -->` in the source. Replace them with my own words
+> and delete this note.
+
 ```
 frontend/   Vite + React reading UI
 backend/    FastAPI api + ingestion worker
 evals/      retrieval scorecard, run by hand
 ```
+
+## Screenshots
+
+Answer with citations, and the cited passage open in the source panel:
+
+![Answer with the source panel open](docs/screenshots/04-source-panel.png)
+
+A question the documents cannot answer. The relevance guard returns `not_found`
+**without calling the LLM**, so an unanswerable question costs one embedding call:
+
+![No answer in the selected documents](docs/screenshots/05-no-answer-guardrail.png)
+
+| | |
+| --- | --- |
+| [Empty state](docs/screenshots/01-empty-state.png) | [Streaming](docs/screenshots/02-streaming.png) |
+| [Answer with citations](docs/screenshots/03-answer-with-citations.png) | [Dark mode](docs/screenshots/06-dark-mode.png) |
+| [Mobile, source as a bottom sheet](docs/screenshots/07-mobile-source-sheet.png) | |
 
 ---
 
@@ -166,14 +188,16 @@ contained, so the UI opens a source without another request.
 
 ---
 
-## c) Productionizing and scaling on AWS/GCP/Azure
+## c) Productionizing, scaling and deploying on a hyperscaler
 
 <!-- TODO: write in my own words -->
 
 Facts to draw on:
 
 - **Stateless api** — no local state except the PDF volume, so it scales horizontally
-  behind a load balancer. Fargate / Cloud Run / Container Apps all fit.
+  behind a load balancer. Fargate / Cloud Run / Container Apps all fit. Cloudflare would
+  need more rework: Workers cannot run PyMuPDF, so ingestion would have to move to
+  Containers or a separate service.
 - **Worker scales independently** — `SELECT ... FOR UPDATE SKIP LOCKED` means N workers
   are safe with no broker and no code change. Scale on queue depth
   (`SELECT count(*) FROM jobs WHERE status = 'pending'`).
@@ -193,11 +217,24 @@ Facts to draw on:
 
 ---
 
-## d) RAG and LLM decisions
+## d) RAG and LLM approach and decisions
 
 <!-- TODO: write in my own words -->
 
 Facts and numbers to draw on:
+
+**Alternatives considered** (the brief asks for choices considered, not just the final
+pick — these are the options that were on the table):
+
+| Decision | Considered | Chosen | Why not the others |
+| --- | --- | --- | --- |
+| LLM | `gpt-4o-mini`, `gpt-4o`, Claude Haiku, a local Llama | `gpt-4o-mini` | answers are short and grounded, so a frontier model buys little; local inference is slow on CPU and complicates the container |
+| Embeddings | `text-embedding-3-small` (1536), `-3-large` (3072), `bge-small` local | `text-embedding-3-small` | `-large` doubles storage and index size for a corpus this small; local models add a model download to the image |
+| Vector store | pgvector, Qdrant, Weaviate, Pinecone, Chroma | pgvector | a dedicated service adds a second datastore to run, back up and keep consistent; hybrid search would then need a cross-system join |
+| Orchestration | LangChain, LlamaIndex, Haystack, none | none | the query path is ~6 steps; a framework would hide them and add a dependency surface larger than the app |
+| Queue | Postgres `SKIP LOCKED`, Redis + RQ, Celery, SQS | Postgres | no broker to run; the database is already there and transactional with the document row |
+| Reranker | Cohere, a cross-encoder, none | optional Cohere, off by default | the app must run without a second API key |
+| Parser | PyMuPDF, pdfplumber, Docling, Unstructured | PyMuPDF | fast and dependency-light; Docling is a heavy image and slow on CPU, so it was skipped and `Parser` left as an interface |
 
 **LLM** — `gpt-4o-mini` for answering and for query rewriting (`CHAT_MODEL`,
 `SMALL_MODEL`, both env-configurable). Temperature 0, `max_tokens` 500.
@@ -314,9 +351,15 @@ per-stage latency, prompt/completion tokens, estimated cost and flags.
 
 ---
 
-## g) How I used AI tools
+## g) How I used AI tools in my development process
 
 <!-- TODO: write in my own words -->
+
+The brief asks three specific things. Answer them directly:
+
+1. **How did you keep the output to your preference?**
+2. **How did you make it repeatable and maintainable?**
+3. **What are your do's and don'ts with AI coding assistants?**
 
 Facts to draw on:
 
@@ -344,7 +387,7 @@ Facts to draw on:
 
 ---
 
-## h) What I would do with more time
+## h) What I would do differently with more time
 
 <!-- TODO: write in my own words -->
 
