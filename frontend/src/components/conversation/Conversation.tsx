@@ -41,17 +41,17 @@ export function Conversation() {
 
   const scopeNote =
     selectedIds.length === 0
-      ? `Searching all ${readyDocs.length === 1 ? 'document' : `${readyDocs.length} documents`}`
+      ? `Searching ${readyDocs.length === 1 ? '1 document' : `all ${readyDocs.length} documents`}`
       : `Searching ${selectedIds.length} selected ${selectedIds.length === 1 ? 'document' : 'documents'}`;
 
   return (
     <div className="flex h-full min-w-0 flex-col">
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6">
-        <div className="mx-auto max-w-reading">
-          {turns.length === 0 ? (
-            <FirstRun hasDocuments={readyDocs.length > 0} indexingCount={indexingCount} />
-          ) : (
-            turns.map((turn) => (
+        {turns.length === 0 ? (
+          <FirstRun hasDocuments={readyDocs.length > 0} indexingCount={indexingCount} />
+        ) : (
+          <div>
+            {turns.map((turn) => (
               <ConversationTurn
                 key={turn.id}
                 turn={turn}
@@ -59,9 +59,9 @@ export function Conversation() {
                 onCitationClick={(n) => openSource({ n, turnId: turn.id })}
                 onRetry={() => void retry(turn.id)}
               />
-            ))
-          )}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <Composer
@@ -89,7 +89,7 @@ function FirstRun({
   indexingCount: number;
 }) {
   return (
-    <div className="max-w-md py-10">
+    <div className="py-10">
       <h2 className="font-sans text-title font-semibold text-ink">
         {hasDocuments ? 'Ask a question' : 'Add a document to begin'}
       </h2>

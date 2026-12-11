@@ -41,7 +41,7 @@ export function Composer({
 
   return (
     <div className="shrink-0 border-t border-border bg-paper px-6 py-4">
-      <div className="mx-auto max-w-reading">
+      <div>
         <div
           className={cn(
             'flex items-end gap-2 rounded-md border bg-panel px-3 py-2',
