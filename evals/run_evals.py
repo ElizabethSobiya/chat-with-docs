@@ -46,8 +46,11 @@ REFUSE_TYPES = {"unanswerable", "injection"}
 class Outcome:
     question_id: str
     type: str
-    hit: bool
-    reciprocal_rank: float
+    # Retrieval metrics only exist for questions that name an expected source
+    # page. For unanswerable and injection items they are None, not zero —
+    # scoring a refusal as a retrieval miss would conflate two different things.
+    hit: bool | None
+    reciprocal_rank: float | None
     refused: bool
     latency_ms: float
     prompt_tokens: int
@@ -148,8 +151,9 @@ async def run_config(config: Config, spec: dict, database_url: str) -> Report:
             if question["document"]:
                 hit, rr = _hit_and_rank(retrieved, question["document"], question["page"])
             else:
-                # For unanswerable and injection items, refusing is the correct answer.
-                hit, rr = not_found, 1.0 if not_found else 0.0
+                # No expected page, so there is nothing to score retrieval against.
+                # Refusal is reported on its own, in its own column.
+                hit, rr = None, None
 
             report.outcomes.append(
                 Outcome(
@@ -183,6 +187,7 @@ def _section(report: Report) -> str:
         by_type.setdefault(outcome.type, []).append(outcome)
 
     settings = report.settings
+    scored = {t: [o for o in os if o.hit is not None] for t, os in by_type.items()}
     lines = [
         f"### {report.config.name}",
         "",
@@ -198,11 +203,17 @@ def _section(report: Report) -> str:
     ]
     for type_name, outcomes in sorted(by_type.items()):
         n = len(outcomes)
-        hit = sum(o.hit for o in outcomes) / n
-        mrr = sum(o.reciprocal_rank for o in outcomes) / n
+        measurable = scored[type_name]
         should_refuse = type_name in REFUSE_TYPES
         refusal = sum((o.refused == should_refuse) for o in outcomes) / n
-        lines.append(f"| {type_name} | {n} | {hit:.2f} | {mrr:.2f} | {refusal:.2f} |")
+        if measurable:
+            hit = sum(1 for o in measurable if o.hit) / len(measurable)
+            mrr = sum(o.reciprocal_rank or 0.0 for o in measurable) / len(measurable)
+            cells = f"{hit:.2f} | {mrr:.2f}"
+        else:
+            # No expected source page for this type, so retrieval is not scored.
+            cells = "n/a | n/a"
+        lines.append(f"| {type_name} | {n} | {cells} | {refusal:.2f} |")
 
     latencies = [o.latency_ms for o in report.outcomes]
     prompt = statistics.mean(o.prompt_tokens for o in report.outcomes)
@@ -263,8 +274,16 @@ async def main() -> None:
     out.write_text(
         f"# Retrieval scorecard — {today}\n\n"
         + banner
-        + f"{len(spec['questions'])} questions over {len(spec['documents'])} documents. "
-        f"hit@{RETRIEVAL_AT} and MRR are matched on document and page.\n\n" + "\n".join(sections)
+        + f"{len(spec['questions'])} questions over {len(spec['documents'])} documents.\n\n"
+        + "**What this measures.** Retrieval, and the `not_found` flag. hit@"
+        + f"{RETRIEVAL_AT} and MRR are matched on document and page, and are reported "
+        "only for questions that name an expected source page — unanswerable and "
+        "injection items have none, so they show `n/a` rather than a substituted "
+        "refusal score.\n\n"
+        "**What it does not measure.** The generated answer. Nothing here grades "
+        "faithfulness, wording, or whether the model obeyed an instruction embedded in "
+        "a document. `refusal accuracy` counts only the guard returning `not_found`; a "
+        "model that declines in prose is scored as not refusing.\n\n" + "\n".join(sections)
     )
     print(f"\nwrote {out}")
 
