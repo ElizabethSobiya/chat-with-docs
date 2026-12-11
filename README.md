@@ -62,9 +62,20 @@ the schema always exists before a job is claimed.
 
 ### Without an API key
 
-Set `EMBEDDER=fake` and `CHAT_PROVIDER=fake`. The app runs end to end with a
-deterministic bag-of-words embedder and a canned chat model — useful for exercising
-ingestion, retrieval and the UI without spending anything.
+```sh
+EMBEDDER=fake
+CHAT_PROVIDER=fake
+DENSE_THRESHOLD=0.05   # the stub embedder scores far lower than a real one
+```
+
+The app then runs end to end with a deterministic bag-of-words embedder and a canned chat
+model — useful for exercising ingestion, retrieval and the UI without spending anything.
+Answers will be a fixed sentence; retrieval and citations are real.
+
+The threshold matters here. `DENSE_THRESHOLD=0.30` is calibrated against
+`text-embedding-3-small`; stub vectors score around 0.22, so leaving it at 0.30 makes
+every question return "no answer". A relevance threshold belongs to the embedding model
+it was measured on — change one and you have to re-measure the other.
 
 ### Backend alone
 
