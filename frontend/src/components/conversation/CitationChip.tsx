@@ -2,16 +2,16 @@ import { cn } from '@/lib/utils/cn';
 
 /**
  * A small numbered chip in the accent colour. It is a button: activating it
- * opens the passage in the source panel.
+ * opens the cited passage in the source panel.
  */
 export function CitationChip({
-  marker,
+  n,
   filename,
   page,
   active,
   onClick,
 }: {
-  marker: number;
+  n: number;
   filename: string;
   page: number;
   active: boolean;
@@ -21,7 +21,7 @@ export function CitationChip({
     <button
       type="button"
       onClick={onClick}
-      aria-label={`Source ${marker}: ${filename}, page ${page}`}
+      aria-label={`Source ${n}: ${filename}, page ${page}`}
       aria-pressed={active}
       className={cn(
         // Left margin only: a right margin leaves a gap before a following full stop.
@@ -33,7 +33,7 @@ export function CitationChip({
           : 'bg-accent-tint text-accent hover:bg-accent-tint-strong',
       )}
     >
-      {marker}
+      {n}
     </button>
   );
 }

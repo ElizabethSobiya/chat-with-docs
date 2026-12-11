@@ -17,7 +17,7 @@ export function DocumentRow({
   onToggle: () => void;
   onDelete: () => void;
 }) {
-  const pages = formatPageCount(doc.pageCount);
+  const pages = formatPageCount(doc.page_count);
 
   return (
     <li
@@ -49,7 +49,7 @@ export function DocumentRow({
                 ·
               </span>
             )}
-            <span>{formatBytes(doc.byteSize)}</span>
+            <span>{formatBytes(doc.byte_size)}</span>
           </p>
 
           <div className="mt-1">
@@ -57,13 +57,13 @@ export function DocumentRow({
           </div>
 
           {/* Caveats are one line of muted text, never a banner. */}
-          {doc.status === 'ready' && doc.imageOnlyPageCount > 0 && (
+          {doc.status === 'ready' && doc.image_only_page_count > 0 && (
             <p className="mt-1 text-sm text-muted">
-              {formatImageOnlyPages(doc.imageOnlyPageCount)}
+              {formatImageOnlyPages(doc.image_only_page_count)}
             </p>
           )}
-          {doc.status === 'failed' && doc.failureReason && (
-            <p className="mt-1 text-sm text-muted">{doc.failureReason}</p>
+          {doc.status === 'failed' && doc.error && (
+            <p className="mt-1 text-sm text-muted">{doc.error}</p>
           )}
         </div>
 

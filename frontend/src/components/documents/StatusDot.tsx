@@ -2,7 +2,8 @@ import type { DocumentStatus } from '@/lib/api/types';
 import { cn } from '@/lib/utils/cn';
 
 const copy: Record<DocumentStatus, { word: string; dot: string; text: string }> = {
-  indexing: { word: 'Indexing', dot: 'bg-amber', text: 'text-amber' },
+  pending: { word: 'Queued', dot: 'bg-faint', text: 'text-muted' },
+  processing: { word: 'Indexing', dot: 'bg-amber', text: 'text-amber' },
   ready: { word: 'Ready', dot: 'bg-green', text: 'text-green' },
   failed: { word: 'Failed', dot: 'bg-red', text: 'text-red' },
 };
@@ -20,7 +21,7 @@ export function StatusDot({ status, className }: { status: DocumentStatus; class
         className={cn(
           'h-1.5 w-1.5 shrink-0 rounded-full',
           dot,
-          status === 'indexing' && 'animate-pulse',
+          status === 'processing' && 'animate-pulse',
         )}
       />
       {word}

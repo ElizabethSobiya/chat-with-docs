@@ -1,94 +1,82 @@
 /*
- * The API contract.
+ * The API contract, matching backend/app/api/schemas.py.
  *
- * PROVISIONAL: these shapes were written ahead of seeing the real service, so
- * they are the one place that needs reconciling once we have its spec. Nothing
- * outside src/lib/api imports anything else, and the components speak only in
- * these types — so adapting to the real contract means editing this file plus
- * the mapping in client.ts, and no component changes.
+ * Field names are snake_case because they come off the wire that way; we do not
+ * remap them, so a change in the backend schema shows up here as a type error
+ * rather than as a silently undefined field.
  */
 
-export type DocumentStatus = 'indexing' | 'ready' | 'failed';
+export type DocumentStatus = 'pending' | 'processing' | 'ready' | 'failed';
+
+export type ContentType = 'text' | 'ocr' | 'image_caption' | 'table';
 
 /** Named `Doc` rather than `Document` to stay clear of the DOM global. */
 export interface Doc {
   id: string;
   filename: string;
-  /** Null while indexing, before the page count is known. */
-  pageCount: number | null;
   status: DocumentStatus;
-  /**
-   * Pages that yielded no extractable text — scans or photographs. Surfaced as
-   * one line of muted text under the filename, never as a banner.
-   */
-  imageOnlyPageCount: number;
+  /** Null until the document has been parsed. */
+  page_count: number | null;
+  /** Images found anywhere in the document. */
+  image_count: number;
+  /** Pages with no extractable text — the UI reports these to the reader. */
+  image_only_page_count: number;
+  byte_size: number;
   /** Set when status is 'failed'. */
-  failureReason: string | null;
-  byteSize: number;
-  uploadedAt: string;
+  error: string | null;
+  created_at: string;
 }
 
-/** A retrieved chunk of a document, as shown in the source panel. */
-export interface Passage {
-  id: string;
-  documentId: string;
-  filename: string;
-  page: number;
-  /** The passage as indexed. */
-  text: string;
-  /**
-   * A verbatim substring of `text` — the sentence that actually matched. The
-   * source panel highlights it in a pale accent tint. Null when the service
-   * cannot narrow it down, in which case nothing is highlighted.
-   */
-  matchedSentence: string | null;
-}
-
-/** A numbered chip in the answer, pointing at a passage. */
+/** A numbered source backing a claim in the answer. */
 export interface Citation {
   /** 1-based; this is the number rendered in the chip. */
-  marker: number;
-  passageId: string;
+  n: number;
+  document_id: string;
+  filename: string;
+  page: number;
+  /** First 600 characters of the chunk the claim came from. */
+  snippet: string;
+  content_type: ContentType;
 }
 
-export type AnswerConfidence = 'high' | 'low';
+export interface HistoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
 
-export type TurnState =
-  /** Tokens still arriving. */
-  | 'streaming'
-  /** Answered. */
-  | 'complete'
-  /** Nothing in the selected documents supports an answer. */
-  | 'no_answer'
-  /** The request itself failed. */
-  | 'error';
+export interface ChatRequest {
+  question: string;
+  /** Must be non-empty: the backend rejects an unscoped question. */
+  document_ids: string[];
+  history: HistoryTurn[];
+}
 
+export type TurnState = 'streaming' | 'complete' | 'no_answer' | 'error';
+
+/** One exchange, assembled client-side from the SSE stream. */
 export interface Turn {
   id: string;
   question: string;
   answer: string;
   citations: Citation[];
-  /** Passages the citations resolve to, so the source panel needs no refetch. */
-  passages: Passage[];
-  confidence: AnswerConfidence;
   state: TurnState;
+  /** True when no citation survived validation. */
+  low_confidence: boolean;
   errorMessage: string | null;
+  /** The backend trace id, for correlating with server logs. */
+  traceId: string | null;
   askedAt: string;
-  /** Documents the question was scoped to. */
-  documentIds: string[];
-}
-
-export interface AskRequest {
-  question: string;
-  /** Empty means every ready document. */
   documentIds: string[];
 }
 
 /** Server-sent events over the lifetime of one answer. */
-export type AskEvent =
-  | { type: 'delta'; text: string }
-  | { type: 'citation'; citation: Citation; passage: Passage }
-  | { type: 'confidence'; confidence: AnswerConfidence }
-  | { type: 'no_answer' }
-  | { type: 'done' }
-  | { type: 'error'; message: string };
+export type ChatEvent =
+  | { type: 'token'; text: string }
+  | { type: 'citations'; citations: Citation[] }
+  | { type: 'done'; trace_id: string; not_found: boolean; low_confidence: boolean }
+  | { type: 'error'; error: { code: string; message: string } };
+
+/** Every error from the API arrives in this shape. */
+export interface ApiErrorBody {
+  error: { code: string; message: string };
+}

@@ -1,4 +1,4 @@
-import type { AskEvent, AskRequest, Doc, Passage } from './types';
+import type { ApiErrorBody, ChatEvent, ChatRequest, Doc } from './types';
 
 const BASE = '/api';
 
@@ -6,19 +6,21 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code: string,
   ) {
     super(message);
     this.name = 'ApiError';
   }
 }
 
-/** Plain, specific messages — these reach the user verbatim. */
-function messageForStatus(status: number): string {
-  if (status === 404) return 'Not found.';
-  if (status === 413) return 'That file is too large to index.';
-  if (status === 415) return 'That file type cannot be indexed.';
-  if (status >= 500) return 'The server could not complete the request.';
-  return 'The request was rejected.';
+/** The API always returns `{error: {code, message}}`, so prefer its wording. */
+async function toApiError(response: Response): Promise<ApiError> {
+  const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
+  return new ApiError(
+    body?.error?.message ?? 'The request was rejected.',
+    response.status,
+    body?.error?.code ?? 'http_error',
+  );
 }
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -29,26 +31,11 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { Accept: 'application/json', ...init?.headers },
     });
   } catch {
-    throw new ApiError('Could not reach the server.', 0);
+    throw new ApiError('Could not reach the server.', 0, 'network_error');
   }
 
-  if (!res.ok) {
-    const detail = await res
-      .json()
-      .then((body: unknown) =>
-        body && typeof body === 'object' && 'message' in body && typeof body.message === 'string'
-          ? body.message
-          : null,
-      )
-      .catch(() => null);
-    throw new ApiError(detail ?? messageForStatus(res.status), res.status);
-  }
-
-  // 204 and other empty responses have no body to parse.
-  if (res.status === 204 || res.headers.get('Content-Length') === '0') {
-    return undefined as T;
-  }
-
+  if (!res.ok) throw await toApiError(res);
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -56,8 +43,8 @@ export function listDocuments(): Promise<Doc[]> {
   return http<Doc[]>('/documents');
 }
 
-export function getPassage(passageId: string): Promise<Passage> {
-  return http<Passage>(`/passages/${encodeURIComponent(passageId)}`);
+export function getDocument(documentId: string): Promise<Doc> {
+  return http<Doc>(`/documents/${encodeURIComponent(documentId)}`);
 }
 
 export function deleteDocument(documentId: string): Promise<void> {
@@ -80,22 +67,27 @@ export function uploadDocument(
     xhr.open('POST', `${BASE}/documents`);
     xhr.responseType = 'json';
 
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && opts.onProgress) opts.onProgress(e.loaded / e.total);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && opts.onProgress) {
+        opts.onProgress(event.loaded / event.total);
+      }
     };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         opts.onProgress?.(1);
         resolve(xhr.response as Doc);
-      } else {
-        const detail =
-          xhr.response && typeof xhr.response === 'object' && 'message' in xhr.response
-            ? String((xhr.response as { message: unknown }).message)
-            : null;
-        reject(new ApiError(detail ?? messageForStatus(xhr.status), xhr.status));
+        return;
       }
+      const body = xhr.response as ApiErrorBody | null;
+      reject(
+        new ApiError(
+          body?.error?.message ?? 'The upload failed.',
+          xhr.status,
+          body?.error?.code ?? 'http_error',
+        ),
+      );
     };
-    xhr.onerror = () => reject(new ApiError('Could not reach the server.', 0));
+    xhr.onerror = () => reject(new ApiError('Could not reach the server.', 0, 'network_error'));
     xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
 
     opts.signal?.addEventListener('abort', () => xhr.abort(), { once: true });
@@ -103,17 +95,15 @@ export function uploadDocument(
   });
 }
 
-/** Narrow a parsed SSE payload to an AskEvent without trusting the wire. */
-function toAskEvent(raw: unknown): AskEvent | null {
-  if (!raw || typeof raw !== 'object' || !('type' in raw)) return null;
-  switch (raw.type) {
-    case 'delta':
-    case 'citation':
-    case 'confidence':
-    case 'no_answer':
+/** Narrow a parsed SSE frame to a ChatEvent without trusting the wire. */
+function toChatEvent(name: string, payload: unknown): ChatEvent | null {
+  if (!payload || typeof payload !== 'object') return null;
+  switch (name) {
+    case 'token':
+    case 'citations':
     case 'done':
     case 'error':
-      return raw as AskEvent;
+      return { type: name, ...payload } as ChatEvent;
     default:
       return null;
   }
@@ -122,16 +112,16 @@ function toAskEvent(raw: unknown): AskEvent | null {
 /**
  * Ask a question and yield events as they arrive.
  *
- * Expects `text/event-stream` with one JSON object per `data:` line. Returns an
- * async generator so the caller owns the loop and can stop reading at will.
+ * The backend sends `event: <name>` followed by a JSON `data:` line, so the
+ * event name carries the type and the payload carries the rest.
  */
-export async function* ask(
-  request: AskRequest,
+export async function* chat(
+  request: ChatRequest,
   signal?: AbortSignal,
-): AsyncGenerator<AskEvent, void, undefined> {
+): AsyncGenerator<ChatEvent, void, undefined> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}/ask`, {
+    res = await fetch(`${BASE}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify(request),
@@ -139,11 +129,11 @@ export async function* ask(
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return;
-    throw new ApiError('Could not reach the server.', 0);
+    throw new ApiError('Could not reach the server.', 0, 'network_error');
   }
 
-  if (!res.ok) throw new ApiError(messageForStatus(res.status), res.status);
-  if (!res.body) throw new ApiError('The server sent an empty response.', 0);
+  if (!res.ok) throw await toApiError(res);
+  if (!res.body) throw new ApiError('The server sent an empty response.', 0, 'empty_response');
 
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';
@@ -160,21 +150,22 @@ export async function* ask(
         const frame = buffer.slice(0, split);
         buffer = buffer.slice(split + 2);
 
-        const data = frame
-          .split('\n')
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).trim())
-          .join('');
-        if (!data) continue;
+        let name = 'message';
+        const dataLines: string[] = [];
+        for (const line of frame.split('\n')) {
+          if (line.startsWith('event:')) name = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length === 0) continue;
 
         let parsed: unknown;
         try {
-          parsed = JSON.parse(data);
+          parsed = JSON.parse(dataLines.join(''));
         } catch {
           continue; // Skip a malformed frame rather than killing the stream.
         }
 
-        const event = toAskEvent(parsed);
+        const event = toChatEvent(name, parsed);
         if (!event) continue;
         yield event;
         if (event.type === 'done' || event.type === 'error') return;

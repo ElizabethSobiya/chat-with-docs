@@ -4,7 +4,8 @@ export type ThemeChoice = 'system' | 'light' | 'dark';
 
 /** What the source panel is currently showing. */
 export interface SourceTarget {
-  passageId: string;
+  /** The citation number within its turn. */
+  n: number;
   /** The turn whose citation was clicked, so we can keep the chip marked active. */
   turnId: string;
 }

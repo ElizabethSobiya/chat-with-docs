@@ -19,13 +19,11 @@ export function AppShell() {
   const [documentsOpen, setDocumentsOpen] = useState(false);
   const { data: docs } = useDocuments();
 
-  // The marker that labels this passage in the answer it was opened from.
-  const marker = useConversationStore((state) => {
+  // The citation the panel is showing, resolved from the turn it belongs to.
+  const citation = useConversationStore((state) => {
     if (!source) return null;
     const turn = state.turns.find((candidate) => candidate.id === source.turnId);
-    return (
-      turn?.citations.find((citation) => citation.passageId === source.passageId)?.marker ?? null
-    );
+    return turn?.citations.find((candidate) => candidate.n === source.n) ?? null;
   });
 
   // On desktop the panel is a plain column, so it needs its own Escape handler.
@@ -83,11 +81,7 @@ export function AppShell() {
             aria-label="Source"
             className="w-col-source shrink-0 animate-slide-in-right border-l border-border bg-panel"
           >
-            <SourcePanelContent
-              passageId={source.passageId}
-              marker={marker}
-              onClose={closeSource}
-            />
+            <SourcePanelContent citation={citation} onClose={closeSource} />
           </aside>
         )}
       </div>
@@ -108,13 +102,7 @@ export function AppShell() {
               className="fixed inset-x-0 bottom-0 z-40 h-[70dvh] animate-sheet-up rounded-t-md border-t border-border bg-panel"
             >
               <Dialog.Title className="sr-only">Source</Dialog.Title>
-              {source && (
-                <SourcePanelContent
-                  passageId={source.passageId}
-                  marker={marker}
-                  onClose={closeSource}
-                />
-              )}
+              {source && <SourcePanelContent citation={citation} onClose={closeSource} />}
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>

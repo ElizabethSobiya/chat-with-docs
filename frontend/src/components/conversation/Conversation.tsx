@@ -27,7 +27,8 @@ export function Conversation() {
   }, [lastTurnId]);
 
   const readyDocs = docs?.filter((doc) => doc.status === 'ready') ?? [];
-  const indexingCount = docs?.filter((doc) => doc.status === 'indexing').length ?? 0;
+  const indexingCount =
+    docs?.filter((doc) => doc.status === 'pending' || doc.status === 'processing').length ?? 0;
 
   const disabledReason =
     readyDocs.length === 0
@@ -54,8 +55,8 @@ export function Conversation() {
               <ConversationTurn
                 key={turn.id}
                 turn={turn}
-                activePassageId={source?.passageId ?? null}
-                onCitationClick={(passageId) => openSource({ passageId, turnId: turn.id })}
+                activeCitation={source?.turnId === turn.id ? source.n : null}
+                onCitationClick={(n) => openSource({ n, turnId: turn.id })}
                 onRetry={() => void retry(turn.id)}
               />
             ))
@@ -64,7 +65,11 @@ export function Conversation() {
       </div>
 
       <Composer
-        onSubmit={(question) => void ask(question, selectedIds)}
+        // The API requires an explicit scope, so "search everything" is
+        // resolved to every ready document here rather than sent as empty.
+        onSubmit={(question) =>
+          void ask(question, selectedIds.length > 0 ? selectedIds : readyDocs.map((doc) => doc.id))
+        }
         onStop={stop}
         isStreaming={controller !== null}
         disabled={readyDocs.length === 0}

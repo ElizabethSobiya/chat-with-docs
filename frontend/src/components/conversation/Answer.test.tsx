@@ -1,16 +1,16 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { Passage } from '@/lib/api/types';
+import type { Citation } from '@/lib/api/types';
 import { Answer } from './Answer';
 
-const passage: Passage = {
-  id: 'psg_1',
-  documentId: 'doc_1',
+const citation: Citation = {
+  n: 1,
+  document_id: 'doc_1',
   filename: 'agreement.pdf',
   page: 4,
-  text: 'Some passage text.',
-  matchedSentence: null,
+  snippet: 'Some passage text.',
+  content_type: 'text',
 };
 
 describe('Answer', () => {
@@ -19,9 +19,8 @@ describe('Answer', () => {
     render(
       <Answer
         text="The deposit is five weeks of rent [1]."
-        citations={[{ marker: 1, passageId: 'psg_1' }]}
-        passages={[passage]}
-        activePassageId={null}
+        citations={[citation]}
+        activeCitation={null}
         onCitationClick={onCitationClick}
       />,
     );
@@ -30,7 +29,7 @@ describe('Answer', () => {
     expect(chip).toHaveTextContent('1');
 
     await userEvent.click(chip);
-    expect(onCitationClick).toHaveBeenCalledWith('psg_1');
+    expect(onCitationClick).toHaveBeenCalledWith(1);
   });
 
   it('leaves an unresolved marker as literal text instead of dropping it', () => {
@@ -38,8 +37,7 @@ describe('Answer', () => {
       <Answer
         text="Pending citation [2] arrives late."
         citations={[]}
-        passages={[]}
-        activePassageId={null}
+        activeCitation={null}
         onCitationClick={vi.fn()}
       />,
     );
@@ -52,9 +50,8 @@ describe('Answer', () => {
     render(
       <Answer
         text="Rent is reviewed yearly [1]."
-        citations={[{ marker: 1, passageId: 'psg_1' }]}
-        passages={[passage]}
-        activePassageId="psg_1"
+        citations={[citation]}
+        activeCitation={1}
         onCitationClick={vi.fn()}
       />,
     );
@@ -70,8 +67,7 @@ describe('Answer', () => {
       <Answer
         text={'First paragraph.\n\nSecond paragraph.'}
         citations={[]}
-        passages={[]}
-        activePassageId={null}
+        activeCitation={null}
         onCitationClick={vi.fn()}
       />,
     );

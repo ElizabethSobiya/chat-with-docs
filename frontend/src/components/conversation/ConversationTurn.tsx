@@ -11,36 +11,25 @@ import { Answer } from './Answer';
  */
 export function ConversationTurn({
   turn,
-  activePassageId,
+  activeCitation,
   onCitationClick,
   onRetry,
 }: {
   turn: Turn;
-  activePassageId: string | null;
-  onCitationClick: (passageId: string) => void;
+  activeCitation: number | null;
+  onCitationClick: (n: number) => void;
   onRetry: () => void;
 }) {
   const isStreaming = turn.state === 'streaming';
-  const citedPassages = turn.citations
-    .map((citation) => ({
-      citation,
-      passage: turn.passages.find((candidate) => candidate.id === citation.passageId),
-    }))
-    .filter(
-      (
-        entry,
-      ): entry is { citation: typeof entry.citation; passage: NonNullable<typeof entry.passage> } =>
-        Boolean(entry.passage),
-    );
 
   return (
     <article className="animate-slide-up border-b border-border py-8 first:pt-6 last:border-b-0">
       <h3 className="font-sans text-question font-semibold text-ink">{turn.question}</h3>
 
-      {turn.confidence === 'low' && turn.state === 'complete' && (
+      {turn.low_confidence && turn.state === 'complete' && (
         <p className="mt-2 inline-flex items-center gap-1.5 rounded-sm bg-amber-tint px-1.5 py-0.5 text-sm text-amber">
           <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber" />
-          Partly supported — read the sources before relying on this
+          No source backs this up — read the documents before relying on it
         </p>
       )}
 
@@ -63,17 +52,16 @@ export function ConversationTurn({
           <div>
             <p className="font-serif text-answer text-ink">No answer in the selected documents.</p>
             <p className="mt-1 text-base text-muted">
-              {turn.documentIds.length > 0
-                ? 'Try clearing the document selection to search everything.'
-                : 'Nothing indexed covers this question.'}
+              {turn.documentIds.length > 1
+                ? 'Nothing in them covers this question.'
+                : 'Try selecting more documents to search.'}
             </p>
           </div>
         ) : turn.answer ? (
           <Answer
             text={turn.answer}
             citations={turn.citations}
-            passages={turn.passages}
-            activePassageId={activePassageId}
+            activeCitation={activeCitation}
             onCitationClick={onCitationClick}
             trailing={isStreaming ? <StreamingCaret /> : undefined}
           />
@@ -82,15 +70,15 @@ export function ConversationTurn({
         )}
       </div>
 
-      {citedPassages.length > 0 && !isStreaming && (
+      {turn.citations.length > 0 && !isStreaming && (
         <footer className="mt-5">
           <h4 className="font-mono text-meta uppercase tracking-wider text-muted">Sources</h4>
           <ul className="mt-2 space-y-1">
-            {citedPassages.map(({ citation, passage }) => (
-              <li key={citation.marker}>
+            {turn.citations.map((citation) => (
+              <li key={citation.n}>
                 <button
                   type="button"
-                  onClick={() => onCitationClick(passage.id)}
+                  onClick={() => onCitationClick(citation.n)}
                   className={cn(
                     'group flex w-full items-baseline gap-2 rounded px-1 py-0.5 text-left',
                     'transition-colors duration-fast ease-out hover:bg-panel-subtle',
@@ -100,15 +88,15 @@ export function ConversationTurn({
                     className={cn(
                       'inline-flex h-4 min-w-4 items-center justify-center rounded-sm px-1',
                       'font-sans text-meta font-medium tabular-nums',
-                      activePassageId === passage.id
+                      activeCitation === citation.n
                         ? 'bg-accent text-accent-on'
                         : 'bg-accent-tint text-accent',
                     )}
                   >
-                    {citation.marker}
+                    {citation.n}
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-meta text-muted">
-                    {passage.filename} · p. {passage.page}
+                    {citation.filename} · p. {citation.page}
                   </span>
                 </button>
               </li>

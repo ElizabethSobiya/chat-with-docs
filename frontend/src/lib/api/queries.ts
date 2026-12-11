@@ -15,7 +15,9 @@ export function useDocuments() {
     queryFn: listDocuments,
     refetchInterval: (query) => {
       const docs = query.state.data;
-      return docs?.some((doc) => doc.status === 'indexing') ? 2000 : false;
+      return docs?.some((doc) => doc.status === 'pending' || doc.status === 'processing')
+        ? 2000
+        : false;
     },
   });
 }

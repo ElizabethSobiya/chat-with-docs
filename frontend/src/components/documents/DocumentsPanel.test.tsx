@@ -10,12 +10,13 @@ function doc(overrides: Partial<Doc> = {}): Doc {
   return {
     id: 'doc_1',
     filename: 'agreement.pdf',
-    pageCount: 14,
+    page_count: 14,
     status: 'ready',
-    imageOnlyPageCount: 0,
-    failureReason: null,
-    byteSize: 318_112,
-    uploadedAt: '2026-12-01T10:00:00Z',
+    image_count: 0,
+    image_only_page_count: 0,
+    error: null,
+    byte_size: 318_112,
+    created_at: '2026-12-01T10:00:00Z',
     ...overrides,
   };
 }
@@ -34,13 +35,13 @@ describe('DocumentsPanel', () => {
   it('states each status in words, not colour alone', async () => {
     setMockDocuments([
       doc({ id: 'a', filename: 'ready.pdf' }),
-      doc({ id: 'b', filename: 'busy.pdf', status: 'indexing', pageCount: null }),
+      doc({ id: 'b', filename: 'busy.pdf', status: 'processing', page_count: null }),
       doc({
         id: 'c',
         filename: 'broken.pdf',
         status: 'failed',
-        pageCount: null,
-        failureReason: 'No text layer found.',
+        page_count: null,
+        error: 'No text layer found.',
       }),
     ]);
     renderWithProviders(<DocumentsPanel />);
@@ -52,7 +53,7 @@ describe('DocumentsPanel', () => {
   });
 
   it('mentions image-only pages as one line of text', async () => {
-    setMockDocuments([doc({ imageOnlyPageCount: 3 })]);
+    setMockDocuments([doc({ image_only_page_count: 3 })]);
     renderWithProviders(<DocumentsPanel />);
 
     expect(
@@ -61,7 +62,7 @@ describe('DocumentsPanel', () => {
   });
 
   it('uses the singular when only one page is an image', async () => {
-    setMockDocuments([doc({ imageOnlyPageCount: 1 })]);
+    setMockDocuments([doc({ image_only_page_count: 1 })]);
     renderWithProviders(<DocumentsPanel />);
 
     expect(
@@ -89,7 +90,7 @@ describe('DocumentsPanel', () => {
   });
 
   it('offers no checkbox for a document that is not ready to search', async () => {
-    setMockDocuments([doc({ status: 'indexing', pageCount: null })]);
+    setMockDocuments([doc({ status: 'processing', page_count: null })]);
     renderWithProviders(<DocumentsPanel />);
 
     await screen.findByText('Indexing');

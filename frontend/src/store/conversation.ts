@@ -1,7 +1,10 @@
 import { create } from 'zustand';
-import { ApiError, ask as askApi } from '@/lib/api/client';
-import type { Turn } from '@/lib/api/types';
+import { ApiError, chat } from '@/lib/api/client';
+import type { HistoryTurn, Turn } from '@/lib/api/types';
 import { makeId } from '@/lib/utils/id';
+
+/** The backend caps history at 3 turns; send no more than it will read. */
+const MAX_HISTORY_TURNS = 3;
 
 interface ConversationState {
   turns: Turn[];
@@ -14,8 +17,19 @@ interface ConversationState {
   reset: () => void;
 }
 
-function patchTurn(turns: Turn[], id: string, patch: Partial<Turn>): Turn[] {
-  return turns.map((turn) => (turn.id === id ? { ...turn, ...patch } : turn));
+function patch(turns: Turn[], id: string, changes: Partial<Turn>): Turn[] {
+  return turns.map((turn) => (turn.id === id ? { ...turn, ...changes } : turn));
+}
+
+/** The last few complete exchanges, oldest first. */
+function historyFrom(turns: Turn[]): HistoryTurn[] {
+  return turns
+    .filter((turn) => turn.state === 'complete')
+    .slice(-MAX_HISTORY_TURNS)
+    .flatMap((turn): HistoryTurn[] => [
+      { role: 'user', content: turn.question },
+      { role: 'assistant', content: turn.answer },
+    ]);
 }
 
 export const useConversationStore = create<ConversationState>((set, get) => ({
@@ -26,15 +40,16 @@ export const useConversationStore = create<ConversationState>((set, get) => ({
     get().stop();
 
     const id = makeId('turn');
+    const history = historyFrom(get().turns);
     const pending: Turn = {
       id,
       question: question.trim(),
       answer: '',
       citations: [],
-      passages: [],
-      confidence: 'high',
       state: 'streaming',
+      low_confidence: false,
       errorMessage: null,
+      traceId: null,
       askedAt: new Date().toISOString(),
       documentIds,
     };
@@ -42,65 +57,48 @@ export const useConversationStore = create<ConversationState>((set, get) => ({
     set((state) => ({ turns: [...state.turns, pending], controller }));
 
     try {
-      for await (const event of askApi(
-        { question: pending.question, documentIds },
+      const stream = chat(
+        { question: pending.question, document_ids: documentIds, history },
         controller.signal,
-      )) {
+      );
+
+      for await (const event of stream) {
         switch (event.type) {
-          case 'delta':
+          case 'token':
             set((state) => ({
               turns: state.turns.map((turn) =>
                 turn.id === id ? { ...turn, answer: turn.answer + event.text } : turn,
               ),
             }));
             break;
-          case 'citation':
-            set((state) => ({
-              turns: state.turns.map((turn) => {
-                if (turn.id !== id) return turn;
-                if (turn.citations.some((c) => c.marker === event.citation.marker)) return turn;
-                return {
-                  ...turn,
-                  citations: [...turn.citations, event.citation],
-                  passages: turn.passages.some((p) => p.id === event.passage.id)
-                    ? turn.passages
-                    : [...turn.passages, event.passage],
-                };
-              }),
-            }));
-            break;
-          case 'confidence':
-            set((state) => ({
-              turns: patchTurn(state.turns, id, { confidence: event.confidence }),
-            }));
-            break;
-          case 'no_answer':
-            set((state) => ({ turns: patchTurn(state.turns, id, { state: 'no_answer' }) }));
-            break;
-          case 'error':
-            set((state) => ({
-              turns: patchTurn(state.turns, id, { state: 'error', errorMessage: event.message }),
-            }));
+          case 'citations':
+            set((state) => ({ turns: patch(state.turns, id, { citations: event.citations }) }));
             break;
           case 'done':
             set((state) => ({
-              turns: state.turns.map((turn) =>
-                turn.id === id && turn.state === 'streaming'
-                  ? { ...turn, state: 'complete' }
-                  : turn,
-              ),
+              turns: patch(state.turns, id, {
+                state: event.not_found ? 'no_answer' : 'complete',
+                low_confidence: event.low_confidence,
+                traceId: event.trace_id,
+              }),
+            }));
+            break;
+          case 'error':
+            set((state) => ({
+              turns: patch(state.turns, id, {
+                state: 'error',
+                errorMessage: event.error.message,
+              }),
             }));
             break;
         }
       }
 
-      // Stream ended without an explicit terminator.
+      // Stream ended without a terminator.
       set((state) => ({
         turns: state.turns.map((turn) =>
           turn.id === id && turn.state === 'streaming'
-            ? turn.answer
-              ? { ...turn, state: 'complete' }
-              : { ...turn, state: 'no_answer' }
+            ? { ...turn, state: turn.answer ? 'complete' : 'no_answer' }
             : turn,
         ),
       }));
@@ -113,7 +111,7 @@ export const useConversationStore = create<ConversationState>((set, get) => ({
         }));
       } else {
         set((state) => ({
-          turns: patchTurn(state.turns, id, {
+          turns: patch(state.turns, id, {
             state: 'error',
             errorMessage:
               error instanceof ApiError ? error.message : 'The answer could not be generated.',

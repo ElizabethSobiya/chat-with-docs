@@ -1,6 +1,6 @@
 import { HttpResponse, delay, http } from 'msw';
-import type { AskRequest, Doc } from '@/lib/api/types';
-import { documents as seedDocuments, findPassage } from './fixtures';
+import type { ChatEvent, ChatRequest, Doc } from '@/lib/api/types';
+import { documents as seedDocuments } from './fixtures';
 import { scriptFor } from './scripts';
 
 /** Mutable copy so uploads and deletes behave like a real session. */
@@ -16,7 +16,16 @@ export function setMockDocuments(next: Doc[]): void {
 }
 
 const encoder = new TextEncoder();
-const frame = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+
+/** The backend sends `event: <name>` then a JSON `data:` line. */
+function frame(event: ChatEvent): Uint8Array {
+  const { type, ...payload } = event;
+  return encoder.encode(`event: ${type}\ndata: ${JSON.stringify(payload, null, 0)}\n\n`);
+}
+
+function errorBody(code: string, message: string) {
+  return { error: { code, message } };
+}
 
 export const handlers = [
   http.get('/api/documents', async () => {
@@ -28,7 +37,9 @@ export const handlers = [
     const form = await request.formData();
     const file = form.get('file');
     if (!(file instanceof File)) {
-      return HttpResponse.json({ message: 'No file was attached.' }, { status: 400 });
+      return HttpResponse.json(errorBody('validation_error', 'No file was attached.'), {
+        status: 422,
+      });
     }
 
     await delay(600);
@@ -36,25 +47,37 @@ export const handlers = [
     const created: Doc = {
       id: `doc_${Math.random().toString(36).slice(2, 9)}`,
       filename: file.name,
-      pageCount: null,
-      status: 'indexing',
-      imageOnlyPageCount: 0,
-      failureReason: null,
-      byteSize: file.size,
-      uploadedAt: new Date().toISOString(),
+      status: 'pending',
+      page_count: null,
+      image_count: 0,
+      image_only_page_count: 0,
+      byte_size: file.size,
+      error: null,
+      created_at: new Date().toISOString(),
     };
     docs = [created, ...docs];
 
-    // Finish indexing a few seconds later, so the polling path is exercised.
+    // Walk through the real lifecycle so the polling path is exercised.
+    setTimeout(() => {
+      docs = docs.map((doc) => (doc.id === created.id ? { ...doc, status: 'processing' } : doc));
+    }, 1500);
     setTimeout(() => {
       docs = docs.map((doc) =>
-        doc.id === created.id
-          ? { ...doc, status: 'ready', pageCount: 12, imageOnlyPageCount: 0 }
-          : doc,
+        doc.id === created.id ? { ...doc, status: 'ready', page_count: 12 } : doc,
       );
     }, 6000);
 
-    return HttpResponse.json(created, { status: 201 });
+    return HttpResponse.json(created, { status: 202 });
+  }),
+
+  http.get('/api/documents/:id', ({ params }) => {
+    const doc = docs.find((candidate) => candidate.id === params.id);
+    if (!doc) {
+      return HttpResponse.json(errorBody('not_found', 'No document with that id.'), {
+        status: 404,
+      });
+    }
+    return HttpResponse.json(doc);
   }),
 
   http.delete('/api/documents/:id', async ({ params }) => {
@@ -63,15 +86,15 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 });
   }),
 
-  http.get('/api/passages/:id', async ({ params }) => {
-    await delay(250);
-    const passage = findPassage(String(params.id));
-    if (!passage) return HttpResponse.json({ message: 'Not found.' }, { status: 404 });
-    return HttpResponse.json(passage);
-  }),
+  http.post('/api/chat', async ({ request }) => {
+    const body = (await request.json()) as ChatRequest;
 
-  http.post('/api/ask', async ({ request }) => {
-    const body = (await request.json()) as AskRequest;
+    if (body.document_ids.length === 0) {
+      return HttpResponse.json(errorBody('validation_error', 'document_ids: cannot be empty'), {
+        status: 422,
+      });
+    }
+
     const events = scriptFor(body.question);
 
     const stream = new ReadableStream({
@@ -80,7 +103,7 @@ export const handlers = [
         await delay(500);
         for (const event of events) {
           controller.enqueue(frame(event));
-          await delay(event.type === 'delta' ? 22 : 90);
+          await delay(event.type === 'token' ? 22 : 90);
         }
         controller.close();
       },
