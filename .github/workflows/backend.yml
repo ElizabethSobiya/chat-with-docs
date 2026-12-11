@@ -5,6 +5,9 @@ on:
     paths: ["backend/**", ".github/workflows/backend.yml"]
   pull_request:
     paths: ["backend/**", ".github/workflows/backend.yml"]
+  # Path filters are skipped on the push that creates a branch, so the first
+  # run has to be startable by hand.
+  workflow_dispatch:
 
 jobs:
   check:
