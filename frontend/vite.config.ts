@@ -15,6 +15,8 @@ export default defineConfig({
       '/api': {
         target: process.env.VITE_API_PROXY ?? 'http://localhost:8000',
         changeOrigin: true,
+        // The backend serves /documents and /chat; the /api prefix is ours.
+        rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },
   },
