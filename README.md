@@ -134,6 +134,11 @@ change behaviour most:
 
 ## b) Architecture overview
 
+The full plan, written before the build, is in
+[`docs/architecture.md`](docs/architecture.md) — component diagram, both pipelines step
+by step, the data model, the API contract, and the alternatives weighed for each choice.
+What follows is the summary.
+
 Two processes from one codebase, one database, no broker.
 
 ```
@@ -411,8 +416,9 @@ abstraction without removing work, and plain code is easier to test and debug.
 
 ## g) How I used AI tools
 
-- **Planning with Claude:** compared options, researched current RAG practice, wrote an
-  architecture doc. The decisions were mine; I used it to challenge and pressure-test them.
+- **Planning with Claude:** compared options, researched current RAG practice, wrote
+  [`docs/architecture.md`](docs/architecture.md) before any code. The decisions were mine;
+  I used it to challenge and pressure-test them.
 - **Building with Claude Code from a written spec,** not open-ended prompts.
 - **`CLAUDE.md` holds my conventions:** stack, layout, no frameworks, ask before new
   dependencies, test decisions not wording, token rules. This makes the output repeatable
