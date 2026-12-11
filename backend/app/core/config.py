@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     top_k_final: int = 6
     rrf_k: int = 60
     # Cosine similarity floor when not reranking; rerank score floor when reranking.
-    dense_threshold: float = 0.25
+    dense_threshold: float = 0.30
     rerank_threshold: float = 0.30
 
     # Query and answer budgets.
