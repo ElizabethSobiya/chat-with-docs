@@ -191,7 +191,13 @@ class ChatService:
                 timings,
                 0,
                 0,
-                flags={"not_found": True, "injection": injection_flags, "llm_called": False},
+                flags={
+                    "not_found": True,
+                    "injection": injection_flags,
+                    "llm_called": False,
+                    "threshold": threshold,
+                },
+                guard_scores=guard_scores,
             )
             yield {"event": "citations", "data": {"citations": []}}
             yield {
@@ -231,7 +237,9 @@ class ChatService:
                 "llm_called": True,
                 "low_confidence": validated.low_confidence,
                 "prompt_version": prompts.ANSWER_PROMPT_VERSION,
+                "threshold": threshold,
             },
+            guard_scores=guard_scores[: len(context.used)],
         )
 
         yield {
@@ -257,6 +265,7 @@ class ChatService:
         completion_tokens: int,
         *,
         flags: dict[str, object],
+        guard_scores: list[float] | None = None,
     ) -> str:
         settings = self._settings
         cost = (
@@ -267,14 +276,18 @@ class ChatService:
             question=request.question,
             rewritten_question=rewritten,
             document_ids=list(request.document_ids),
+            # `score` is the ranking score (RRF when hybrid, cosine when dense),
+            # which is not comparable to a threshold. `guard_score` is what the
+            # relevance guard actually judged, so a refusal can be explained.
             retrieved=[
                 {
                     "chunk_id": chunk.chunk_id,
                     "document_id": chunk.document_id,
                     "page": chunk.page,
                     "score": round(chunk.score, 6),
+                    "guard_score": round(guard_scores[i], 6) if guard_scores else None,
                 }
-                for chunk in chunks
+                for i, chunk in enumerate(chunks)
             ],
             latency_ms=timings.marks,
             prompt_tokens=prompt_tokens,
