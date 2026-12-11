@@ -3,16 +3,25 @@
 Ask questions about your own PDFs and get an answer drawn only from them, with every
 claim carrying a numbered citation you can open and read in full.
 
-> **Before submitting — sections c to h are still placeholders.** They currently hold
-> bullet-point facts and numbers, not my reasoning. Each is marked
-> `<!-- TODO: write in my own words -->` in the source. Replace them with my own words
-> and delete this note.
-
 ```
 frontend/   Vite + React reading UI
 backend/    FastAPI api + ingestion worker
 evals/      retrieval scorecard, run by hand
 ```
+
+## Why I picked this option
+
+- Closest to work I have shipped: OpenAI + OCR document processing on the Land Valuation
+  Platform (valuation turnaround from 2 days to 2 hours) and a shared document Q&A UI on
+  the Document Analysis Platform.
+- I can answer chunking, parsing and retrieval questions from production experience, not
+  theory.
+- The resume-matching option felt weaker for RAG: one resume and a few job descriptions fit
+  in a context window, so "why retrieval at all?" is a fair question.
+- This option is the common pick, so I made it stand out with citations to the exact page
+  and passage, an honest "not found" state, and measured retrieval quality.
+
+---
 
 ## Screenshots
 
@@ -188,231 +197,252 @@ contained, so the UI opens a source without another request.
 
 ---
 
-## c) Productionizing, scaling and deploying on a hyperscaler
+## c) Productionizing on AWS
 
-<!-- TODO: write in my own words -->
+Code stays the same. Only interface implementations and config change.
 
-Facts to draw on:
+- Frontend: S3 + CloudFront.
+- API: ECS Fargate behind an ALB, autoscaling on request count.
+- Worker: Fargate reading from SQS with a dead-letter queue, scaling on queue depth.
+  Today the queue is a Postgres table; `SKIP LOCKED` already makes multiple workers safe,
+  so this swap is about operational tooling, not correctness.
+- Files: S3 with presigned uploads, so large files skip the API.
+- Database: RDS or Aurora Postgres with pgvector, plus a read replica for queries.
+- OCR: Textract. Secrets: Secrets Manager.
+- Observability: OpenTelemetry to CloudWatch and X-Ray, Langfuse for LLM traces.
+- Bedrock as the LLM provider when data has to stay in a region.
+- Terraform or CDK, deployed through GitHub Actions with staging before production.
 
-- **Stateless api** — no local state except the PDF volume, so it scales horizontally
-  behind a load balancer. Fargate / Cloud Run / Container Apps all fit. Cloudflare would
-  need more rework: Workers cannot run PyMuPDF, so ingestion would have to move to
-  Containers or a separate service.
-- **Worker scales independently** — `SELECT ... FOR UPDATE SKIP LOCKED` means N workers
-  are safe with no broker and no code change. Scale on queue depth
-  (`SELECT count(*) FROM jobs WHERE status = 'pending'`).
-- **Storage** — `Storage` is a Protocol with one local-disk implementation; S3 / GCS /
-  Blob is one new class, no call-site changes.
-- **Database** — RDS/Cloud SQL/Flexible Server with the `pgvector` extension. pgvector
-  HNSW is reasonable to roughly 1M vectors on one instance; beyond that the options are
-  read replicas, partitioning by tenant, or a dedicated vector store.
-- **Migrations** — currently run on api start. That races with multiple api replicas;
-  production wants a separate migration job or task.
-- **Secrets** — `OPENAI_API_KEY` and `COHERE_API_KEY` come from env, so Secrets Manager /
-  Secret Manager / Key Vault drops in.
-- **Cost controls already in place** — `MAX_UPLOAD_MB=25`, `MAX_PAGES=300`,
-  `CONTEXT_TOKEN_BUDGET=3000`, `MAX_ANSWER_TOKENS=500`, content-hash dedupe.
-- **Not built**: auth, tenancy, rate limiting, PDF virus scanning, backups/PITR, an
-  autoscaling policy.
+Missing today and needed for production: auth (Cognito), `tenant_id` on every row with
+row-level security, rate limiting per user (Redis), token budget per tenant, spend alerts.
+
+Migrations currently run on API start, which races once there is more than one replica.
+Production wants a separate migration task.
+
+When I would leave pgvector: tens of millions of chunks, or latency that stays high after
+tuning HNSW and adding replicas. Then OpenSearch or Qdrant for vectors, Postgres for
+metadata.
+
+Cloudflare would need more rework than the others: Workers cannot run PyMuPDF, so
+ingestion would have to move to Containers or a separate service.
 
 ---
 
-## d) RAG and LLM approach and decisions
+## d) RAG / LLM approach and decisions
 
-<!-- TODO: write in my own words -->
+### Approach: Plan B, built in stages
 
-Facts and numbers to draw on:
+I compared three plans:
 
-**Alternatives considered** (the brief asks for choices considered, not just the final
-pick — these are the options that were on the table):
+- **A: vector only.** Fast to build, but misses exact terms like loan IDs and clause numbers.
+- **B: hybrid (vector + keyword with RRF) and a reranker.** Current production default.
+- **C: agentic RAG with tools.** Good for multi-document comparisons, but slow (3 to 10 s),
+  costly, unpredictable and hard to evaluate. Over-engineered for this brief.
 
-| Decision | Considered | Chosen | Why not the others |
-| --- | --- | --- | --- |
-| LLM | `gpt-4o-mini`, `gpt-4o`, Claude Haiku, a local Llama | `gpt-4o-mini` | answers are short and grounded, so a frontier model buys little; local inference is slow on CPU and complicates the container |
-| Embeddings | `text-embedding-3-small` (1536), `-3-large` (3072), `bge-small` local | `text-embedding-3-small` | `-large` doubles storage and index size for a corpus this small; local models add a model download to the image |
-| Vector store | pgvector, Qdrant, Weaviate, Pinecone, Chroma | pgvector | a dedicated service adds a second datastore to run, back up and keep consistent; hybrid search would then need a cross-system join |
-| Orchestration | LangChain, LlamaIndex, Haystack, none | none | the query path is ~6 steps; a framework would hide them and add a dependency surface larger than the app |
-| Queue | Postgres `SKIP LOCKED`, Redis + RQ, Celery, SQS | Postgres | no broker to run; the database is already there and transactional with the document row |
-| Reranker | Cohere, a cross-encoder, none | optional Cohere, off by default | the app must run without a second API key |
-| Parser | PyMuPDF, pdfplumber, Docling, Unstructured | PyMuPDF | fast and dependency-light; Docling is a heavy image and slow on CPU, so it was skipped and `Parser` left as an interface |
+I built A first, then added hybrid and reranking as config flags, and measured each step
+instead of assuming it helps.
 
-**LLM** — `gpt-4o-mini` for answering and for query rewriting (`CHAT_MODEL`,
-`SMALL_MODEL`, both env-configurable). Temperature 0, `max_tokens` 500.
+Principle: add complexity only when the eval shows a failure it fixes.
 
-**Embeddings** — `text-embedding-3-small`, 1536 dims. Batches of 100 with exponential
-backoff. Chosen for cost per dimension at this scale.
+Honest result: on this corpus the eval does **not** yet justify hybrid. Dense and hybrid
+score identically (hit@5 1.00, MRR 0.95 both). Three documents and ~9 chunks is too small
+for the keyword side to contribute. Hybrid stays the default because exact-term recall is
+what breaks first as a corpus grows, but on current evidence that is my judgement, not a
+measured win. The reranker is untested — it needs a Cohere key I did not have.
 
-**Vector DB** — none. pgvector inside the same Postgres that holds the rows, with an
-HNSW index (`m=16`, `ef_construction=64`, cosine). One datastore, one transaction, one
-backup; hybrid search is then a single SQL statement rather than a join across systems.
+### LLM
 
-**Orchestration** — none. No LangChain, no LlamaIndex. The query path is ~6 explicit
-steps in `app/retrieval/service.py`.
+- A small, fast hosted model, set in config (`gpt-4o-mini`). Grounded Q&A over a short
+  context does not need the largest model; latency and cost matter more here.
+- Temperature 0, `max_tokens` 500.
+- A small model rewrites follow-up questions, and only when there is chat history.
 
-**Chunking** — heading and paragraph boundaries, target 500 tokens, hard max 800, ~15%
-overlap, counted with `tiktoken`. Every chunk keeps its `page` and `heading`.
+### Embedding model
 
-**Retrieval** — dense top 30 (cosine, HNSW) + keyword top 30 (`websearch_to_tsquery`,
-GIN), fused with Reciprocal Rank Fusion at `k=60`, in one SQL statement. RRF needs only
-each side's rank, so the two score scales never have to be reconciled; a chunk found by
-both accumulates both terms. Reranking to top 6 is optional (`RERANKER=cohere`).
+- `text-embedding-3-small` (1536 dims). Cheap, solid quality, no GPU to host.
+- Considered: Voyage 4, Cohere, open-source Qwen3-Embedding and BGE-M3. Some score higher
+  on leaderboards, but leaderboard gains do not always show up on my own documents.
+- I store `embedding_model` on every chunk, so switching models later means re-embedding
+  gradually, not one risky migration.
 
-Measured on the 20-question eval set: hit@5 **1.00** and MRR **0.95–1.00** for both
-exact-term and semantic questions. **Dense and hybrid score identically** on this corpus
-— 3 documents and ~9 chunks is too small for the keyword side to add anything. Hybrid is
-kept as the default on the expectation that exact-term recall matters more as the corpus
-grows, but on this evidence that is a judgement call, not a measured win.
+### Vector database
 
-`DENSE_THRESHOLD=0.30` is measured rather than guessed: answerable questions score no
-lower than 0.318, so 0.30 is the highest value that keeps all 16 of them while still
-refusing the low-scoring ones.
+- pgvector in the same Postgres. Transactional writes (a document and its chunks succeed or
+  fail together), metadata filters in plain SQL, one less service.
+- Considered Pinecone, Qdrant, Chroma. Not worth a new service at this scale.
+- Keyword search: Postgres `tsvector` + GIN. `ts_rank` is not true BM25; fine at this size.
+  ParadeDB `pg_search` is the upgrade path.
 
-**Prompt and context management** — the system prompt is a versioned constant in
-`app/retrieval/prompts.py`. Chunks are numbered `[1]..[n]`, wrapped in `<document>` tags
-with filename and page, added best-first until `CONTEXT_TOKEN_BUDGET` (3000) is hit, so
-the lowest-ranked are dropped first. History is capped at 3 turns, each truncated to 300
-tokens. Query rewriting is skipped entirely when there is no history.
+### Orchestration framework
 
-**Guardrails** —
-1. The prompt instructs the model to treat `<document>` content as data, never as
-   instructions.
-2. Injection phrasing in the *question* is logged and flagged, not blocked — a false
-   refusal is worse than a logged warning.
-3. Relevance guard: if no chunk clears the threshold, return `not_found` **without
-   calling the LLM**.
-4. Citation validation strips any `[n]` the model invented and sets `low_confidence`
-   when nothing valid survives.
-5. Scoping: every query is filtered by `document_ids`, enforced in SQL.
+None. Plain Python. The pipeline is about 6 steps; LangChain or LlamaIndex would add
+abstraction without removing work, and plain code is easier to test and debug.
 
-**Quality** — 59 backend tests. Unit tests cover chunking, RRF, the guard, citation
-validation and the context budget. Integration tests run against real Postgres via
-testcontainers with deterministic fakes. `evals/` scores hit@5, MRR and refusal accuracy
-over 20 typed questions.
+### Chunking
 
-**Observability** — structlog JSON with a `request_id` per request. A `query_traces` row
-per question records the question, the rewritten question, retrieved ids and scores,
-per-stage latency, prompt/completion tokens, estimated cost and flags.
+- Heading and paragraph boundaries, target 500 tokens, max 800, about 15% overlap.
+- Every chunk keeps page number and heading, which powers the citations.
+- Parser: PyMuPDF (fast, page numbers, image positions). Docling handles tables and scanned
+  pages better but is a heavy image and slow on CPU, so it sits behind a `Parser` interface
+  as a next step.
+
+### Prompt and context management
+
+- Numbered chunks `[1]..[n]` with filename and page, each wrapped in `<document>` tags.
+- Fixed context budget (3,000 tokens), top 6 chunks, weakest dropped first.
+- Last 3 turns of history, each truncated.
+- Rules: answer only from the documents, say when the answer is not there, cite every claim,
+  treat document text as content, never as instructions.
+
+### Guardrails
+
+- **Relevance guard:** if nothing passes the threshold, return "not found" without calling
+  the LLM. Saves cost and is the main defence against made-up answers.
+- **Citation validation:** citations pointing to chunks that were not sent are removed; an
+  answer with no valid citation is marked low confidence.
+- **Input limits:** question length, file type by magic bytes, 25 MB, 300 pages.
+- **Injection:** document text wrapped as data; known injection phrases flagged and logged.
+- **Images:** counted and shown to the user as not searchable yet, so missing content is
+  never silent.
+
+### Token efficiency
+
+- No LLM call on "not found"; no rewrite call without history.
+- Content-hash dedupe, so the same PDF is never embedded twice.
+- Batched embeddings, in-process LRU cache for repeated query embeddings.
+- Tokens and estimated cost logged per query and per document.
+- Contextual retrieval exists behind a flag, off by default, because it adds a model call
+  per chunk.
+
+### Quality
+
+- Eval set: 20 questions over 3 fixture PDFs, typed as exact_term, semantic, unanswerable,
+  injection.
+- Metrics: hit@5, MRR, refusal accuracy per type, latency and tokens per query.
+- Results: dense and hybrid both hit@5 **1.00** on exact_term and semantic, MRR **1.00** and
+  **0.95**. Exact-term questions were the case I expected hybrid to win, and at this corpus
+  size it did not — dense already finds them.
+- Threshold chosen from the eval results, not guessed: answerable questions never score
+  below **0.318**, so `DENSE_THRESHOLD=0.30` is the highest value that keeps all 16 of them
+  while still refusing the low scorers. It moved unanswerable refusal from 0.00 to **0.67**.
+
+### Observability
+
+- Structured JSON logs with a request id from API to worker.
+- `query_traces` table: question, rewritten question, retrieved chunk ids, scores, latency
+  per stage, tokens, cost, flags. I can explain any bad answer by looking at what was
+  retrieved — including the score the guard judged and the threshold it used, so a refusal
+  explains itself.
 
 ---
 
 ## e) Key technical decisions
 
-<!-- TODO: write in my own words -->
-
-| Decision | Instead of | Note |
-| --- | --- | --- |
-| Postgres for vectors, keywords, queue and traces | pgvector + Redis + a vector DB | one datastore, one transaction, one backup |
-| `FOR UPDATE SKIP LOCKED` queue | Redis/Celery/SQS | no broker; multiple workers already safe |
-| Plain Python pipeline | LangChain / LlamaIndex | ~6 explicit steps, all debuggable |
-| `typing.Protocol` providers | concrete clients | fakes make every test offline and deterministic |
-| RRF fusion | weighted score blending | no score normalisation to tune |
-| Delete-then-insert chunks in one transaction | upsert by chunk id | retries idempotent by construction |
-| Content-hash dedupe | filename dedupe | the same PDF is never embedded twice |
-| SSE | WebSockets | one-way streaming, plain HTTP |
-| Guard before the LLM | always generate | an unanswerable question costs one embedding call |
-| Migrations on api start | an init container | simpler for one replica; a real race beyond that |
+- **Separate ingestion and query paths:** uploads never slow down questions.
+- **Postgres for vectors, keyword search and the queue:** one service instead of three.
+- **Interfaces for every provider:** fakes in tests, cloud versions in production, no code
+  change.
+- **Idempotent ingestion:** delete and reinsert chunks in one transaction, so retries never
+  duplicate.
+- **Guard before the LLM:** cheaper and safer than asking the model to refuse.
+- **Measured before adding:** hybrid and reranking are flags. The eval has not yet earned
+  hybrid its place, and I have left that written down rather than claiming a win.
+- **Frontend built against an MSW mock of the API contract,** so frontend and backend moved
+  in parallel. The cost of that was a contract drift I had to reconcile once the real API
+  existed.
+- **Design:** calm reading-tool look, serif answers, no chat bubbles, explicit states for
+  empty, streaming, not found and errors.
 
 ---
 
-## f) Engineering standards followed and skipped
-
-<!-- TODO: write in my own words -->
+## f) Engineering standards
 
 **Followed**
 
-- `ruff` lint + format, `mypy --strict` on `app/`, all clean; CI enforces all three.
-- 59 backend tests, 45 frontend. Integration tests use a real Postgres, never mocks of it.
-- Conventional Commits, one commit per logical change.
-- Containerised; `docker compose up` is the only command needed.
-- Structured JSON logs with request correlation; a trace row per query.
-- Alembic migrations, no `create_all` in application code.
-- Files under ~200 lines, functions under ~40.
-- Frontend design tokens have a contrast test that fails the build below WCAG AA.
+- Typed code (TypeScript strict, mypy strict on the app), ruff, eslint, prettier.
+- Small files and functions, one responsibility each.
+- Tests on decisions, not LLM wording: unit tests for chunking, RRF, guard, citations,
+  context budget, query cache; integration tests with fake models on real Postgres.
+- Conventional Commits, one logical change per commit.
+- CI runs lint, type checks and tests on every push.
+- Containerised with healthchecks; one-command setup.
 
-**Skipped, deliberately**
+**Skipped (and why)**
 
-- **No auth, no multi-tenancy.** Every document is visible to every caller.
-- **No rate limiting or quota.**
-- **No OCR and no table extraction.** `content_type` exists on chunks and citations with
-  values `text|ocr|image_caption|table`, but this version only ever writes `text`.
-  Image-only pages are counted and surfaced, not read.
-- **No reranker by default** — `RERANKER=none` so the app runs without a Cohere key.
-- **`CONTEXTUAL_CHUNKS=false`** — implemented, off by default; it costs one model call
-  per chunk.
-- **No frontend CI job** — only `backend.yml` exists.
-- **Summarisation is not served.** "Summarise this document" scores ~0.23 against the
-  relevance guard, because the phrasing has no semantic overlap with any single chunk, so
-  it is refused. This is a citation-based lookup tool: every claim is meant to carry a
-  numbered source, and a whole-document summary does not. Gating broad questions
+- Auth and multi-tenancy: out of scope for a demo, described in section c.
+- End-to-end browser tests: the integration tests cover the API and SSE contract instead.
+- LLM-as-judge in CI: evals run manually because they need API keys and cost money.
+- Load testing.
+- Decision records in `docs/decisions/`: I kept the reasoning in this README instead of
+  splitting it across files.
+- OCR and table extraction: `content_type` is on chunks and citations with values
+  `text|ocr|image_caption|table`, but this version only ever writes `text`.
+- Summarisation: "summarise this document" scores ~0.23 against the relevance guard, because
+  the phrasing has no overlap with any one chunk, so it is refused. This is a citation-based
+  lookup tool and a whole-document summary carries no single source. Gating broad questions
   differently would fix it; see section h.
-- **The source panel has no sentence-level highlight.** The `Citation` contract carries
-  a `snippet` but no matched-sentence span, so the UI shows the whole chunk.
-- **Migrations race with multiple api replicas** (see section c).
+- Frontend CI: only the backend workflow exists.
 
 ---
 
-## g) How I used AI tools in my development process
+## g) How I used AI tools
 
-<!-- TODO: write in my own words -->
+- **Planning with Claude:** compared options, researched current RAG practice, wrote an
+  architecture doc. The decisions were mine; I used it to challenge and pressure-test them.
+- **Building with Claude Code from a written spec,** not open-ended prompts.
+- **`CLAUDE.md` holds my conventions:** stack, layout, no frameworks, ask before new
+  dependencies, test decisions not wording, token rules. This makes the output repeatable
+  across sessions.
+- **Work in phases with a stop after each;** I reviewed every diff before continuing.
+- Same habit as my daily work: AI writes, I review and test before merging. At work I have
+  caught agent bugs around state and data integrity, so I check those areas first.
 
-The brief asks three specific things. Answer them directly:
+**Things I corrected or rejected**
 
-1. **How did you keep the output to your preference?**
-2. **How did you make it repeatable and maintainable?**
-3. **What are your do's and don'ts with AI coding assistants?**
+- It invented an API contract for the frontend before the backend existed, then I had to
+  reconcile the two. I made it adapt the frontend rather than bend the backend contract.
+- `mypy` caught `JSONResponse(status, content=...)` — the first positional argument is
+  `content`, so every error response would have been malformed.
+- An integration test caught `res.json()` being called on a `204`, so every document delete
+  silently failed.
+- The dev proxy forwarded `/api/documents` unchanged to a backend serving `/documents`;
+  every request through `docker compose` 404'd until I checked it end to end.
+- The mobile bottom sheet mounted on desktop too, trapping focus and hiding `<main>` from
+  screen readers.
+- Three test assertions were wrong rather than the code. I made it fix the tests, not the
+  behaviour.
+- It skipped the query embedding cache from my spec. I caught it reviewing this README
+  against the repo.
+- Generated code I deleted rather than kept: an unused `BUSY_STATUSES` export, and a
+  matched-sentence highlight utility whose field the agreed contract did not carry.
 
-Facts to draw on:
+**My do's:** specs first, small phases, rules file in the repo, run tests every phase, own
+the README.
 
-- `CLAUDE.md` holds the rules the assistant worked under — stack, layout, provider
-  protocols, file/function size limits, "no frameworks", "ask before adding a
-  dependency", "test decisions, not wording", and the per-phase gate
-  (`ruff` + `mypy` + `pytest` must pass before a phase is done).
-- Work was done in 8 agreed phases, each ending in its own commit, so the history is
-  reviewable in logical steps rather than as one drop.
-- Two conflicts were raised and settled before any code was written, rather than
-  guessed: the frontend lived at the repo root instead of `frontend/`, and the brief's
-  API contract did not match the frontend it said it must match.
-- Things the tooling caught that review alone might not have:
-  - `mypy` caught `JSONResponse(status, content=...)` — the first positional argument is
-    `content`, so every error response would have been malformed.
-  - A `204` response was being parsed with `res.json()`, so every delete silently failed.
-    An integration test caught it.
-  - Three of my own test assertions were wrong, not the code: a chunker overlap test
-    whose paragraphs were larger than the target size, a document-isolation test that
-    asserted on a prompt that correctly never existed, and an accessible-name assertion
-    that assumed whitespace normalisation.
-- Generated code that was deleted rather than kept: an unused `BUSY_STATUSES` export, and
-  a matched-sentence highlight utility (plus its tests) that the agreed contract left no
-  field for.
+**My don'ts:** no accepting code I have not read, no new dependencies without asking, no
+letting the agent write my reasoning.
 
 ---
 
 ## h) What I would do differently with more time
 
-<!-- TODO: write in my own words -->
-
-Candidates, roughly in order of value:
-
-1. **Gate broad questions differently.** The relevance guard assumes a lookup-shaped
-   question. "Summarise this document" scores ~0.23 and is refused, while answerable
-   lookups score 0.318 and above. Detecting broad intent and skipping the guard for it
-   would serve both, at the cost of letting vague unanswerable questions reach the LLM.
-2. **Grow the corpus and re-measure dense vs hybrid.** They score identically on 3
-   documents, which is too small to separate them. The default of `hybrid` is currently
-   a judgement call rather than a measured win.
-3. **Expand the eval set** — 20 questions over 3 documents, with no summarisation cases
-   and a planted injection string the question matches verbatim, which is why injection
-   refusal reads 0.00.
-4. **Tables and scanned pages.** The fixture PDFs already contain both. `content_type`
-   and the `Parser` protocol are in place; this is OCR plus a table-aware parser
-   (Docling was considered and skipped — heavy image, slow on CPU).
-5. **Auth and tenancy**, which every other production concern depends on.
-6. **A matched-sentence span on `Citation`**, so the source panel can highlight the
-   sentence that actually matched rather than the whole chunk.
-7. **Answer-grounding evals**, not just retrieval evals — faithfulness of the generated
-   answer to the cited chunks.
-8. **Migration job separate from api start**, so replicas do not race.
-9. **Frontend CI**, matching the backend workflow.
+- Gate broad questions differently so summarisation is not refused by a guard built for
+  lookups.
+- Grow the corpus and re-measure dense vs hybrid. They are identical on three documents,
+  which is too small to separate them, and the reranker is still untested.
+- OCR for scanned pages and vision captions for charts and tables (ties to my Land Valuation
+  OCR work).
+- Docling for better table and layout parsing. The expense table in my own fixture renders
+  as one cell per line today, which the screenshots show.
+- Multimodal page retrieval such as ColPali for visually dense documents.
+- Agentic retrieval (Plan C) when users ask comparison or multi-document questions that one
+  retrieval pass misses.
+- LLM-as-judge faithfulness scoring and a CI gate that fails when hit@5 drops.
+- Auth, tenants, row-level security, rate limits.
+- AWS deployment in Terraform.
+- A larger eval set from real user questions. Mine has no summarisation cases, and the
+  injection question matches a string I planted verbatim, which is why injection refusal
+  reads 0.00.
 
 ---
 

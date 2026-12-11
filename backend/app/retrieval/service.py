@@ -16,9 +16,13 @@ from app.retrieval import prompts
 from app.retrieval.citations import validate
 from app.retrieval.context import RetrievedChunk, build_context
 from app.retrieval.guard import Scored, flag_injection, passes_relevance
+from app.retrieval.query_cache import QueryEmbeddingCache
 from app.retrieval.search import SearchHit, dense_search, hybrid_search
 
 log = get_logger(__name__)
+
+# Process-wide: a repeated question should not be embedded twice.
+_query_cache = QueryEmbeddingCache()
 
 
 @dataclass
@@ -164,7 +168,10 @@ class ChatService:
         query, rewritten = await self._standalone_question(request)
         timings.mark("rewrite")
 
-        query_vec = (await self._embedder.embed([query]))[0]
+        query_vec = _query_cache.get(query, self._embedder.model)
+        if query_vec is None:
+            query_vec = (await self._embedder.embed([query]))[0]
+            _query_cache.put(query, self._embedder.model, query_vec)
         timings.mark("embed")
 
         hits = await self._retrieve(query, query_vec, request.document_ids)
